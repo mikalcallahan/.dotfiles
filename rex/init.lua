@@ -8,6 +8,39 @@ rex.bind("ctrl+space>shift+v", "pane.split", { direction = "right" })
 rex.bind("ctrl+space>h", "pane.split", { direction = "down" })
 rex.bind("ctrl+space>shift+h", "pane.split", { direction = "down" })
 
+-- Let Vim, fzf and nested tmux handle Ctrl+h/j/k/l themselves.
+local navigation_programs = {
+	vi = true,
+	vim = true,
+	nvim = true,
+	lvim = true,
+	view = true,
+	fzf = true,
+	tmux = true,
+}
+local function handles_navigation(process)
+	local name = (process.name or ""):lower():gsub("^%.", ""):gsub("%-wrapped$", "")
+	name = name:gsub("^g", ""):gsub("diff$", "")
+	return navigation_programs[name] or navigation_programs[(name:gsub("x$", ""))]
+end
+
+for key, direction in pairs({ h = "left", j = "down", k = "up", l = "right" }) do
+	rex.bind("ctrl+" .. key, function(ctx)
+		local process = rex.block.call("com.superlogical.terminal", "process", { block_id = ctx.block_id })
+		if process then
+			if process.foreground and handles_navigation(process.foreground) then
+				return false
+			end
+			for _, parent in ipairs(process.ancestors or {}) do
+				if handles_navigation(parent) then
+					return false
+				end
+			end
+		end
+		return rex.session.focus_direction({ direction = direction }) ~= nil
+	end)
+end
+
 rex.bind("ctrl+alt+h", "pane.focus", { direction = "left" })
 rex.bind("ctrl+alt+l", "pane.focus", { direction = "right" })
 rex.bind("ctrl+alt+k", "pane.focus", { direction = "up" })

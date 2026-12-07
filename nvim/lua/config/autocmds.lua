@@ -24,24 +24,18 @@ vim.api.nvim_create_autocmd("FileType", {
   end,
 })
 
-if vim.env.TMUX then
-  local lazygit_tmux_nav = vim.api.nvim_create_augroup("lazygit_tmux_nav", { clear = true })
-
+local nav = require("config.pane_navigation")
+if nav.use_rex or vim.env.TMUX then
   vim.api.nvim_create_autocmd("TermOpen", {
-    group = lazygit_tmux_nav,
+    group = vim.api.nvim_create_augroup("lazygit_tmux_nav", { clear = true }),
     pattern = "term://*lazygit*",
     callback = function(event)
-      local function tmux_select(direction)
-        return function()
-          vim.fn.jobstart({ "tmux", "select-pane", direction }, { detach = true })
-        end
+      -- Leave the lazygit TUI open and focus its neighboring multiplexer pane.
+      for _, key in ipairs({ "h", "j", "k", "l" }) do
+        vim.keymap.set("t", "<C-" .. key .. ">", function()
+          nav.focus_pane(key)
+        end, { buffer = event.buf, silent = true })
       end
-
-      local opts = { buffer = event.buf, silent = true }
-      vim.keymap.set("t", "<C-h>", tmux_select("-L"), opts)
-      vim.keymap.set("t", "<C-j>", tmux_select("-D"), opts)
-      vim.keymap.set("t", "<C-k>", tmux_select("-U"), opts)
-      vim.keymap.set("t", "<C-l>", tmux_select("-R"), opts)
     end,
   })
 end

@@ -1,5 +1,9 @@
+local nav = require("config.pane_navigation")
+
 return {
   "christoomey/vim-tmux-navigator",
+  event = nav.use_rex and "VeryLazy" or nil,
+  config = nav.use_rex and nav.setup_rex or nil,
   cmd = {
     "TmuxNavigateLeft",
     "TmuxNavigateDown",

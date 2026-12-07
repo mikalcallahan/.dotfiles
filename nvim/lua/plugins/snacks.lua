@@ -1,4 +1,6 @@
 -- lazy.nvim
+local use_rex = require("config.pane_navigation").use_rex
+
 return {
   "folke/snacks.nvim",
   opts = {
@@ -20,6 +22,8 @@ return {
     terminal = {
       win = {
         height = 0.3,
+        -- Use the Rex-aware terminal maps, including when Snacks reopens a split.
+        keys = use_rex and { nav_h = false, nav_j = false, nav_k = false, nav_l = false } or nil,
       },
     },
     lazygit = {
