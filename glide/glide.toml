@@ -1,0 +1,48 @@
+[settings]
+# Tile every Space by default; toggle the current Space with Ctrl+Option+D.
+default_disable = false
+default_keys = true
+animate = false
+inner_gap = 6
+outer_gap = 0
+focus_follows_mouse = true
+mouse_follows_focus = true
+mouse_hides_on_focus = false
+group_bars.enable = false
+# Stack indicators are updated by the shell's `theme` command.
+group_bars.selected_color = "#c4a7e7"
+group_bars.inactive_selected_color = "#6e6a86"
+group_bars.background_color = "#393552"
+group_bars.inactive_background_color = "#2a273f"
+group_bars.border_color = "#232136"
+
+[keys]
+# Option+H/J/K/L uses Glide's default directional focus for tiles.
+# Cmd+Shift+Up/Down cycles windows in layout order, including stacked windows.
+"Meta + Shift + ArrowUp" = "focus_prev"
+"Meta + Shift + ArrowDown" = "focus_next"
+
+# Stack the focused container or return it to split tiles.
+"Alt + S" = { group = "vertical" }
+"Alt + T" = "ungroup"
+"Ctrl + Alt + S" = { group = "vertical" }
+"Ctrl + Alt + A" = "ungroup"
+# Toggle tiling on this Desktop.
+"Ctrl + Alt + D" = "toggle_space_activated"
+
+# Fill the Desktop with the focused tile, or toggle the focused window between tiled and floating.
+"Alt + Shift + ArrowUp" = "toggle_fullscreen"
+"Alt + Shift + F" = "toggle_window_floating"
+
+[[window_rules]]
+if.app_id = "com.apple.finder"
+float = true
+
+[[window_rules]]
+if.app_id = "com.apple.iphonesimulator"
+float = true
+
+# The standalone Android Emulator runs as QEMU without a macOS bundle ID.
+[[window_rules]]
+if.app_name = "qemu-system-aarch64"
+float = true
