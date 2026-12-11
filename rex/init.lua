@@ -2,11 +2,16 @@
 rex.bind("ctrl+space>ctrl+space", "pane.send_key", { key = "ctrl+space" })
 rex.bind("ctrl+space>q", "client.config.reload")
 
+-- Sidebar
+rex.bind("shift+up", "client.sidebar.toggle")
+rex.bind("shift+down", "client.sidebar.toggle")
+
 -- tmux: panes
 rex.bind("ctrl+space>v", "pane.split", { direction = "right" })
 rex.bind("ctrl+space>shift+v", "pane.split", { direction = "right" })
 rex.bind("ctrl+space>h", "pane.split", { direction = "down" })
 rex.bind("ctrl+space>shift+h", "pane.split", { direction = "down" })
+rex.bind("ctrl+space>z", "pane.zoom")
 
 -- Let Vim, fzf and nested tmux handle Ctrl+h/j/k/l themselves.
 local navigation_programs = {
