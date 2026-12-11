@@ -46,3 +46,6 @@ float = true
 [[window_rules]]
 if.app_name = "qemu-system-aarch64"
 float = true
+
+[settings.experimental]
+status_icon.space_index = true
