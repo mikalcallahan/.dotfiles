@@ -22,6 +22,24 @@ def expect(read, expected):
         time.sleep(0.03)
 
 
+def check_explorer(nvim, focused, editor, neighbor, side):
+    outward, inward = ("Left", "Right") if side == "left" else ("Right", "Left")
+    nvim('luaeval("Snacks.explorer({layout={layout={position=_A}}}) ~= nil", ' + json.dumps(side) + ')')
+    expect(lambda: nvim("&filetype"), "snacks_picker_list")
+    explorer = nvim("win_getid()")
+    try:
+        nvim(f"execute('TmuxNavigate{inward}')")
+        assert nvim("win_getid()") != explorer and focused() == editor
+        nvim(f"execute('TmuxNavigate{outward}')")
+        assert nvim("win_getid()") == explorer and focused() == editor
+        nvim(f"execute('TmuxNavigate{outward}')")
+        expect(focused, neighbor)
+        assert nvim("win_getid()") == explorer
+        print(f"PASS {side} explorer: file -> sidebar -> neighboring Rex pane")
+    finally:
+        nvim("""execute("lua Snacks.picker.get({source='explorer'})[1]:close()")""")
+
+
 def check(session, editor, socket):
     def rex(*args):
         return run("rex", *args, "-s", session)
@@ -53,6 +71,9 @@ def check(session, editor, socket):
         expect(focused, editor)
         assert nvim("win_getid()") == target
         print(f"PASS Ctrl+{key}: Neovim split, Rex {side}, return with Ctrl+{reverse}")
+        if key in "hl":
+            nvim("execute('only')")
+            check_explorer(nvim, focused, editor, neighbor, side)
 
 
 if __name__ == "__main__":

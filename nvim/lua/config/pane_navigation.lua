@@ -16,15 +16,33 @@ function M.focus_pane(key)
   end
 end
 
+local function move_window(key)
+  local win = vim.api.nvim_get_current_win()
+  -- The explorer list floats over a sidebar split. Moving outward from the
+  -- float with :wincmd can jump back into the file on the opposite side.
+  local anchor = vim.w.snacks_layout and vim.api.nvim_win_get_config(win).win
+  local sidebar = anchor and vim.w[anchor].snacks_win
+  if sidebar and sidebar.position == directions[key] then
+    local neighbor = vim.api.nvim_win_call(anchor, function()
+      return vim.fn.win_getid(vim.fn.winnr(key))
+    end)
+    if neighbor == anchor then
+      return false
+    end
+    vim.api.nvim_set_current_win(neighbor)
+  else
+    vim.cmd.wincmd(key)
+  end
+  return vim.api.nvim_get_current_win() ~= win
+end
+
 -- Keep the plugin's normal mappings (including netrw); extend its four
 -- directional commands after the plugin has defined them.
 function M.setup_rex()
   for key, direction in pairs(directions) do
     local command = "TmuxNavigate" .. direction:gsub("^%l", string.upper)
     vim.api.nvim_create_user_command(command, function()
-      local win = vim.api.nvim_get_current_win()
-      vim.cmd.wincmd(key)
-      if vim.api.nvim_get_current_win() == win then
+      if not move_window(key) then
         M.focus_pane(key)
       end
     end, {})

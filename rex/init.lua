@@ -23,21 +23,38 @@ local navigation_programs = {
 	fzf = true,
 	tmux = true,
 }
-local function handles_navigation(process)
-	local name = (process.name or ""):lower():gsub("^%.", ""):gsub("%-wrapped$", "")
+local function handles_navigation(name)
+	name = (name or ""):lower():gsub("^%.", ""):gsub("%-wrapped$", "")
 	name = name:gsub("^g", ""):gsub("diff$", "")
 	return navigation_programs[name] or navigation_programs[(name:gsub("x$", ""))]
+end
+
+local function lazygit_has_editor(process)
+	-- Lazygit runs its editor in its own foreground process group. Rex may
+	-- report only the group leader, even while Neovim owns the terminal.
+	if process.name ~= "lazygit" then return false end
+	local group = rex.exec({ "ps", "-g", tostring(process.pid), "-o", "stat=,ucomm=" })
+	if group and group.ok then
+		for row in group.stdout:gmatch("[^\n]+") do
+			local state, name = row:match("^%s*(%S+)%s+(.-)%s*$")
+			if state and state:find("+", 1, true) and not state:match("^[TXZ]") and handles_navigation(name) then
+				return true
+			end
+		end
+	end
+	return false
 end
 
 for key, direction in pairs({ h = "left", j = "down", k = "up", l = "right" }) do
 	rex.bind("ctrl+" .. key, function(ctx)
 		local process = rex.block.call("com.superlogical.terminal", "process", { block_id = ctx.block_id })
 		if process then
-			if process.foreground and handles_navigation(process.foreground) then
+			local foreground = process.foreground
+			if foreground and (handles_navigation(foreground.name) or lazygit_has_editor(foreground)) then
 				return false
 			end
 			for _, parent in ipairs(process.ancestors or {}) do
-				if handles_navigation(parent) then
+				if handles_navigation(parent.name) then
 					return false
 				end
 			end
