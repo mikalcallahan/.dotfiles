@@ -10,6 +10,7 @@ window-padding-y=20
 
 # Shell Integration
 shell-integration = zsh
+confirm-close-surface = false
 
 # Cursor style
 cursor-style-blink = true
@@ -20,7 +21,7 @@ clipboard-write = allow
 copy-on-select = true
 
 # macos options
-# macos-option-as-alt = true
+macos-option-as-alt = true
 macos-titlebar-proxy-icon = hidden
 # macos-non-native-fullscreen = visible-menu
 macos-non-native-fullscreen = true
