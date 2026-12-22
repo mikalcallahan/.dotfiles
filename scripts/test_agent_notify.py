@@ -27,6 +27,9 @@ is_viewed = notify.is_viewed
 
 class NotificationsTest(unittest.TestCase):
     def setUp(self):
+        terminal = patch.dict(os.environ, {'TERM_PROGRAM': 'test-terminal'})
+        terminal.start()
+        self.addCleanup(terminal.stop)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
@@ -150,6 +153,104 @@ class NotificationsTest(unittest.TestCase):
         self.invoke('--json', payload={'event': 'complete', 'agent': 'custom', 'message': 'Done'})
         self.delivery.send.assert_called_once()
         self.tmux.assert_not_called()
+
+    def test_rex_replaces_and_clears_only_the_selected_session(self):
+        context = dict(self.context, pane='', socket='', rex_block='block:a')
+        notify.make_context.return_value = context
+        with patch.dict(os.environ, {'TERM_PROGRAM': 'rex'}), patch('builtins.open'):
+            self.invoke('--agent', 'opencode', 'attention', 'Choose')
+            notify.make_context.return_value = dict(context, rex_block='block:b')
+            self.invoke('--agent', 'opencode', 'complete', 'Done')
+            notify.make_context.return_value = dict(context, session_id='other')
+            self.invoke('--agent', 'opencode', 'complete', 'Other')
+            notify.make_context.return_value = context
+            self.invoke('--agent', 'opencode', 'clear')
+        first, second, other = [call.args[0]['group'] for call in self.delivery.send.call_args_list]
+        self.assertEqual(first, second)
+        self.assertNotEqual(first, other)
+        self.delivery.remove.assert_called_once_with(first)
+        self.assertTrue((self.directory / f'{other}.json').exists())
+
+    def test_rex_focus_is_session_specific(self):
+        self.patch('frontmost_bundle', return_value='com.superlogical.rex')
+        context = dict(self.context, pane='', bundle='com.superlogical.rex', rex_block='block:a')
+        client = dict(context, rex_tabs=['other'], rex_focused=True)
+        self.patch('live_opencode_clients', return_value=[(123, client)])
+        self.assertTrue(is_viewed(context))
+        self.assertFalse(is_viewed(dict(context, session_id='other')))
+        client['rex_focused'] = False
+        self.assertFalse(is_viewed(context))
+
+    def test_rex_click_resolves_current_window_and_requests_background_tab(self):
+        context = dict(self.context, pane='', socket='', bundle='com.superlogical.rex',
+                       rex_block='block:old', rex_cli='/path/to/rex')
+        group = notify.group_id(context)
+        path = self.directory / f'{group}.json'
+        notify.save(path, {'context': context, 'group': group})
+        client = dict(context, session_id='other', rex_tabs=['session-1'], rex_block='block:new')
+        live = self.patch('live_opencode_clients', return_value=[])
+        run = self.patch('run')
+        notify.focus(group, self.directory, self.delivery)
+        run.assert_not_called()
+        live.return_value = [(123, dict(client, rex_block=''))]
+        notify.focus(group, self.directory, self.delivery)
+        run.assert_not_called()
+        live.return_value = [(123, client)]
+        placement = {'session_id': 'session:a', 'block': {'window_id': 'window:b'}}
+        app = {'client_id': 'client:c', 'info': {'platform': 'macos', 'kind': 'app'},
+               'connection_state': 'connected', 'principal': {'transport': 'unix'}}
+        results = [subprocess.CompletedProcess([], 0, json.dumps(result), '')
+                   for result in (placement, {'clients': [app]}, {}, {}, {})]
+        for index in (2, 3):
+            run.side_effect = results[:index] + [subprocess.CompletedProcess([], 1)]
+            notify.focus(group, self.directory, self.delivery)
+            self.assertFalse((self.directory / 'focus-123.json').exists())
+            self.delivery.remove.assert_not_called()
+        run.reset_mock()
+        run.side_effect = results
+        with patch.object(sys, 'platform', 'darwin'):
+            notify.focus(group, self.directory, self.delivery)
+        self.assertEqual(json.loads((self.directory / 'focus-123.json').read_text()), 'session-1')
+        self.assertEqual([call.args[0] for call in run.call_args_list], [
+            ['/path/to/rex', 'block', 'inspect', '-s', 'block:new', 'block:new', '--json'],
+            ['/path/to/rex', 'client', 'ls', '-s', 'block:new', '--json'],
+            ['/path/to/rex', '-C', 'client:c', 'do', 'session.select', 'session_id=session:a', 'window_id=window:b'],
+            ['/path/to/rex', 'focus', '-s', 'session:a', 'block:new'],
+            ['/usr/bin/open', '-b', 'com.superlogical.rex'],
+        ])
+        self.delivery.remove.assert_called_once_with(group)
+
+    def test_rex_without_terminal_notifier_uses_native_fallback(self):
+        notify.make_context.return_value = dict(self.context, pane='', socket='', rex_block='block:a')
+        self.delivery.binary = None
+        with patch.object(notify, 'send_rex_notification') as native:
+            self.invoke('--agent', 'opencode', 'error', 'Tests failed')
+        self.assertEqual(native.call_args.args[0]['message'], 'Tests failed')
+        self.delivery.send.assert_not_called()
+
+    def test_two_rex_clients_deliver_once_from_the_displayed_session_or_an_open_tab(self):
+        notify.make_context.return_value = dict(self.context, pane='', socket='', rex_block='block:a')
+        def publish(pid, displayed):
+            notify.save(self.directory / f'client-{pid}.json', {
+                'pid': pid, 'context': {'agent': 'opencode', 'session_id': displayed, 'rex_tabs': ['session-1']}})
+        publish(101, 'other')
+        with patch.dict(os.environ, {'TERM_PROGRAM': '', 'REX_BLOCK': 'block:test'}), \
+             patch.object(notify.os, 'kill'), patch.object(notify.os, 'getppid') as caller:
+            for displayed, owner in [('session-1', 102), ('other', 101)]:
+                publish(102, displayed)
+                for pid in (101, 102):
+                    caller.return_value = pid
+                    self.delivery.send.reset_mock()
+                    self.invoke('--agent', 'opencode', 'complete', 'Result')
+                    self.assertEqual(self.delivery.send.called, pid == owner)
+
+    def test_rex_does_not_override_tmux_or_other_agents(self):
+        with patch.dict(os.environ, {'TERM_PROGRAM': 'rex'}), patch.object(notify, 'send_rex_notification') as rex:
+            self.invoke('--agent', 'opencode', 'complete', 'In tmux')
+            notify.make_context.return_value = {**self.context, 'agent': 'claude', 'pane': '', 'socket': ''}
+            self.invoke('--agent', 'claude', 'complete', 'Outside tmux')
+        rex.assert_not_called()
+        self.assertEqual(self.delivery.send.call_count, 2)
 
     def test_message_starting_with_dashes_is_not_an_option(self):
         self.invoke('--agent', 'opencode', '--session-id', 'session-1', '--', 'complete', '--keep-existing')

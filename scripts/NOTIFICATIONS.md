@@ -24,7 +24,13 @@ backend interface without changing agent hooks.
   client is displaying that session in the focused pane.
 - Viewing a pane clears its notifications and unread marker. Resuming work also
   clears notifications where the agent provides a prompt/reply hook.
-- Outside tmux, desktop notifications still work; clicking activates the terminal
+- In Rex on macOS, OpenCode uses `terminal-notifier` with one group per root
+  session. Selecting a session in a focused pane or returning to the pane
+  clears only that session. Clicking an alert targets a live Rex pane displaying
+  the session or holding it in an open OpenCode tab. Closing the session in all
+  clients makes its old click action a no-op. When `terminal-notifier` is absent,
+  native Rex alerts lack replacement and automatic removal.
+- In other terminals outside tmux, desktop notifications still work; clicking activates the terminal
   when its bundle identifier is available. Focus detection outside tmux is
   application-wide; it does not distinguish windows or tabs in the same app.
   Unknown application identity or unavailable focus information allows delivery.

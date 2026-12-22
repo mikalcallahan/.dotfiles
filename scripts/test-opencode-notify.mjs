@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
 import { registerHooks, syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +14,10 @@ registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === "solid-js") return {
       url: "data:text/javascript," + encodeURIComponent(
-        "export function createEffect(fn) { globalThis.__notificationTestEffects.add(fn); fn(); }"),
+        `export function createEffect(fn) { globalThis.__notificationTestEffects.add(fn); fn(); }
+         export function createSignal(value) {
+           return [() => value, next => { value = next; for (const fn of globalThis.__notificationTestEffects) fn(); }];
+         }`),
       shortCircuit: true,
     };
     return nextResolve(specifier, context);
@@ -46,7 +50,7 @@ let listener;
 let unsubscribed = false;
 let route = { type: "session", sessionID: "root" };
 let tabs = [];
-const cleanup = plugin.setup({
+const context = {
   location: { directory: "/work/project" },
   data: {
     listen(callback) {
@@ -66,7 +70,8 @@ const cleanup = plugin.setup({
     router: { current: () => route },
     tabs: { enabled: () => true, list: () => tabs },
   },
-});
+};
+const cleanup = plugin.setup(context);
 const visibility = () => {
   const directory = join(temporary, "agent-notify");
   const files = readdirSync(directory).filter((name) => name.startsWith("client-") && name.endsWith(".json"));
@@ -121,7 +126,7 @@ assert.deepEqual(calls.splice(0), [
 ]);
 
 start();
-event("session.execution.failed", { sessionID: "root", error: { type: "network", message: "Connection failed" } });
+event("session.execution.failed", { sessionID: "root", error: { type: "network", message: "Connection\0failed" } });
 finish();
 await flush();
 assert.deepEqual(calls.splice(0), [expected("clear", ""), expected("error", "Connection failed")]);
@@ -166,4 +171,53 @@ await flush();
 assert.equal(unsubscribed, true);
 assert.deepEqual(calls, [], "cleanup cancels queued notifications");
 assert.deepEqual(readdirSync(join(temporary, "agent-notify")), [], "cleanup removes client visibility");
+delete process.env.TMUX;
+delete process.env.TMUX_PANE;
+process.env.TERM_PROGRAM = "rex";
+process.env.REX_BLOCK = "block:one";
+context.renderer = Object.assign(new EventEmitter(), { keyInput: new EventEmitter() });
+route = { type: "session", sessionID: "other" };
+tabs = [{ sessionID: "root" }];
+const stopRex = plugin.setup(context);
+assert.equal(visibility().context.session_id, "other");
+assert.deepEqual(visibility().context.rex_tabs, ["root"]);
+assert.equal(visibility().context.rex_block, "block:one");
+context.renderer.emit("focus");
+context.renderer.keyInput.emit("keypress");
+await flush();
+assert.equal(visibility().context.rex_focused, true);
+assert.deepEqual(calls.splice(0).map(args => [args[3],args.at(-2)]), [["other","clear"]]);
+const clicked = new Promise((resolve) => {
+  context.ui.tabs.focus = sessionID => {
+    route = { type: "session", sessionID };
+    for (const effect of effects) effect();
+    resolve(sessionID);
+  };
+});
+const request = join(temporary, "agent-notify", `focus-${process.pid}.json`);
+writeFileSync(`${request}.tmp`, JSON.stringify("root"));
+renameSync(`${request}.tmp`, request);
+const timeout = setTimeout(() => assert.fail("missing tab focus"), 2000);
+assert.equal(await clicked, "root");
+clearTimeout(timeout);
+await flush();
+assert.deepEqual(calls.splice(0).map(args => [args[3],args.at(-2)]), [["root","clear"]]);
+context.renderer.emit("blur");
+route = { type: "session", sessionID: "other" };
+for (const effect of effects) effect();
+await flush();
+assert.deepEqual(calls, []);
+// A Rex client can become the delivery owner after the last text event.
+event("session.execution.succeeded", { sessionID: "other" });
+await flush();
+assert.deepEqual(calls.splice(0).map(args => [args[3], args.at(-2)]), [["other", "complete"]]);
+context.renderer.emit("focus");
+await flush();
+assert.deepEqual(calls.splice(0).map(args => args[3]), ["other"]);
+tabs = [];
+for (const effect of effects) effect();
+assert.deepEqual(visibility().context.rex_tabs, [], "closed Rex tabs stop participating in delivery");
+stopRex();
+assert.equal(context.renderer.listenerCount("focus"), 0);
+assert.equal(context.renderer.keyInput.listenerCount("keypress"), 0);
 console.log("OpenCode V2 notification tests passed (previews, child attention, errors, interruptions, pane isolation, tabs, visibility, cleanup).");

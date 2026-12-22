@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared agent events; macOS delivery and optional tmux navigation.
+"""Shared agent events; Rex and macOS delivery and optional tmux navigation.
 
 Use --json with {event, agent, message, cwd, session_id} on stdin, or CLI flags.
 Platform delivery belongs in the backend; hooks never invoke it directly.
@@ -216,12 +216,30 @@ def frontmost_bundle():
 
 
 def context_is_viewed(context, frontmost):
+    if 'rex_block' in context or 'rex_tabs' in context:
+        return frontmost == 'com.superlogical.rex' and context.get('rex_focused', False)
     if not context.get('pane'):
         return bool(context.get('bundle')) and context['bundle'] == frontmost
     return any(
         row[3] == context.get('pane') and 'focused' in row[2].split(',')
         and client_bundle(row[1]) == frontmost for row in clients(context)
     )
+
+
+def live_opencode_clients():
+    for path in state_directory().glob('client-*.json'):
+        try:
+            record = json.loads(path.read_text())
+            other = record['context']
+            if other.get('agent') != 'opencode':
+                continue
+            pid = record['pid']
+            if not isinstance(pid, int) or pid <= 0:
+                continue
+            os.kill(pid, 0)
+            yield pid, other
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
 
 
 def is_viewed(context):
@@ -232,27 +250,16 @@ def is_viewed(context):
         return True
     if context.get('agent') != 'opencode' or not context.get('session_id'):
         return False
-    # A background TUI can receive the same completion as the foreground TUI.
-    # Suppress its copy when that session is displayed in any live, focused client.
-    for path in state_directory().glob('client-*.json'):
-        try:
-            record = json.loads(path.read_text())
-            other = record['context']
-            if (other.get('agent') != 'opencode'
-                    or other.get('session_id') != context['session_id']):
-                continue
-            pid = record['pid']
-            if not isinstance(pid, int) or pid <= 0:
-                continue
-            os.kill(pid, 0)
-            if other.get('pane'):
-                info = pane_info(other)
-                if len(info) != 5 or info[0] != other.get('server_pid'):
-                    continue
-            if context_is_viewed(other, frontmost):
-                return True
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    # Suppress a background TUI's copy when the session is displayed in a focused client.
+    for _, other in live_opencode_clients():
+        if other.get('session_id') != context['session_id']:
             continue
+        if other.get('pane'):
+            info = pane_info(other)
+            if len(info) != 5 or info[0] != other.get('server_pid'):
+                continue
+        if context_is_viewed(other, frontmost):
+            return True
     return False
 
 
@@ -284,6 +291,10 @@ def make_context(args):
     else:
         context['pane'] = ''
         context['socket'] = ''
+        terminal = os.environ.get('TERM_PROGRAM')
+        if args.agent == 'opencode' and (terminal == 'rex' or (not terminal and os.environ.get('REX_BLOCK'))):
+            context['rex_block'] = os.environ.get('REX_BLOCK', '')
+            context['bundle'] = 'com.superlogical.rex'
     return context
 
 
@@ -297,6 +308,83 @@ def group_id(context):
     return 'agent-' + hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:32]
 
 
+def notification_heading(record):
+    context = record['context']
+    agent = {'opencode': 'OpenCode', 'codex': 'Codex', 'claude': 'Claude'}.get(context['agent'], context['agent'])
+    label = {'complete': 'finished', 'attention': 'needs attention', 'error': 'encountered an error'}[record['event']]
+    if context['agent'] == 'codex' and record['event'] == 'complete':
+        label = 'response ready'
+    cwd = context['cwd']
+    home = str(Path.home())
+    if cwd == home or cwd.startswith(home + os.sep):
+        cwd = '~' + cwd[len(home):]
+    title = context.get('title')
+    subtitle = f'{title} · {Path(cwd).name}' if title else cwd
+    return f'{agent} {record.get("status_label") or label}', subtitle
+
+
+def send_rex_notification(record):
+    title, subtitle = notification_heading(record)
+    # OSC 777 uses semicolons between fields; no terminal controls in either field.
+    def field(text):
+        return re.sub(r'[;\x00-\x1f\x7f-\x9f]', ' ', text)
+    sequence = f'\x1b]777;notify;{field(title + " · " + subtitle)};{field(record["message"])}\x07'
+    try:
+        # The TUI launches this helper with captured stdout but the same controlling terminal.
+        with open('/dev/tty', 'wb') as tty:
+            tty.write(sequence.encode('utf-8', errors='replace'))
+        return True
+    except OSError:
+        return False
+
+
+def rex_notification_client(session_id):
+    # Multiple TUIs can receive the same event. Prefer the one displaying the
+    # session, then a stable choice among those that have it open in a tab.
+    candidates = []
+    for pid, client in live_opencode_clients():
+        if 'rex_tabs' not in client:
+            continue
+        displayed = client.get('session_id') == session_id
+        if displayed or session_id in client['rex_tabs']:
+            candidates.append((pid, client))
+    return min(candidates, key=lambda item: (item[1].get('session_id') != session_id, item[0]), default=None)
+
+
+def focus_rex(context):
+    session_id = context['session_id']
+    owner = rex_notification_client(session_id)
+    if not owner:
+        return False
+    pid, client = owner
+    block = client.get('rex_block')
+    rex = context.get('rex_cli') or executable('rex')
+    if not rex or not block:
+        return False
+    # Resolve the current window and attached local app at click time.
+    try:
+        placement = json.loads(run([rex, 'block', 'inspect', '-s', block, block, '--json']).stdout)
+        clients = json.loads(run([rex, 'client', 'ls', '-s', block, '--json']).stdout)['clients']
+        local_apps = [c for c in clients if c.get('info', {}).get('kind') == 'app'
+                      and c['info'].get('platform') == 'macos'
+                      and c.get('connection_state') == 'connected'
+                      and c.get('principal', {}).get('transport') == 'unix']
+        if len(local_apps) != 1:
+            return False
+        app = local_apps[0]
+        select = [rex, '-C', app['client_id'], 'do', 'session.select',
+                  'session_id=' + placement['session_id'], 'window_id=' + placement['block']['window_id']]
+    except (ValueError, KeyError, TypeError):
+        return False
+    if run(select).returncode:
+        return False
+    if run([rex, 'focus', '-s', placement['session_id'], block]).returncode:
+        return False
+    if client.get('session_id') != session_id:
+        save(state_directory() / f'focus-{pid}.json', session_id)
+    return True
+
+
 class MacOSBackend:
     def __init__(self):
         self.binary = executable('terminal-notifier')
@@ -308,24 +396,13 @@ class MacOSBackend:
         if not self.binary:
             print('agent-notify: install terminal-notifier with Homebrew', file=sys.stderr)
             return False
-        context = record['context']
-        agent = {'opencode': 'OpenCode', 'codex': 'Codex', 'claude': 'Claude'}.get(context['agent'], context['agent'])
-        label = {'complete': 'finished', 'attention': 'needs attention', 'error': 'encountered an error'}[record['event']]
-        if context['agent'] == 'codex' and record['event'] == 'complete':
-            label = 'response ready'
-        label = record.get('status_label') or label
-        cwd = context['cwd']
-        home = str(Path.home())
-        if cwd == home or cwd.startswith(home + os.sep):
-            cwd = '~' + cwd[len(home):]
-        title = context.get('title')
-        subtitle = f'{title} · {Path(cwd).name}' if title else cwd
+        title, subtitle = notification_heading(record)
         callback = shlex.join([sys.executable, str(Path(__file__).resolve()), 'focus', record['group'],
                                '--state-dir', str(state_directory())])
         # NSUserDefaults parses leading punctuation as a property list.
         def escape(value):
             return '\\' + value if value and value[0] in '[({"\'' else value
-        result = run([self.binary, '-title', escape(f'{agent} {label}'),
+        result = run([self.binary, '-title', escape(title),
                       '-subtitle', escape(subtitle), '-message', escape(record['message']),
                       '-group', record['group'], '-execute', callback])
         if result.returncode:
@@ -368,6 +445,8 @@ def focus(group, directory, delivery):
     if not path.exists():
         return
     context = json.loads(path.read_text())['context']
+    if 'rex_block' in context and not focus_rex(context):
+        return
     if (sys.platform == 'darwin' and context.get('codex_desktop') and not context.get('pane')
             and re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}',
                              context.get('session_id', ''))):
@@ -453,8 +532,6 @@ def dispatch(args, delivery):
     if context.get('pane'):
         tmux(context, 'set-option', '-p', '-t', context['pane'], '@ai_unread',
              '1' if args.event == 'complete' else '2')
-    if not delivery:
-        return
     group = group_id(context)
     record = {'group': group, 'event': args.event, 'context': context,
               'message': preview(args.message) or ('Response completed' if args.event == 'complete' else 'Input required')}
@@ -464,6 +541,15 @@ def dispatch(args, delivery):
         record['status_label'] = args.status_label
     if getattr(args, 'turn_id', None):
         record['turn_id'] = args.turn_id
+    if 'rex_block' in context:
+        owner = rex_notification_client(context['session_id'])
+        if owner and owner[0] != os.getppid():
+            return 0
+        if not delivery or not getattr(delivery, 'binary', None):
+            return 0 if send_rex_notification(record) else 1
+        context['rex_cli'] = executable('rex')
+    if not delivery:
+        return
     path = state_directory() / (group + '.json')
     if args.agent == 'codex' and args.event == 'complete' and record.get('turn_id'):
         try:
