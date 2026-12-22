@@ -1,10 +1,29 @@
-cmd + shift - up : yabai -m window --focus stack.prev
-cmd + shift - down : yabai -m window --focus stack.next
+cmd + shift - up : yabai -m window --focus stack.prev || yabai -m window --focus stack.last
+cmd + shift - down : yabai -m window --focus stack.next || yabai -m window --focus stack.first
+
+# Focus the adjacent tile
+alt - h : yabai -m window --focus west
+alt - j : yabai -m window --focus south
+alt - k : yabai -m window --focus north
+alt - l : yabai -m window --focus east
+
+# Switch focus between a tile and a floating window on this Space
+alt - tab : \
+    yabai -m query --spaces --space | jq -e '.type != "float"' >/dev/null && \
+    target=$(yabai -m query --windows --space | jq -er 'first(.[] | select(."has-focus")) as $current | first(.[] | select(."is-visible" and ."has-ax-reference" and (."is-floating" != $current."is-floating")) | .id)') && \
+    yabai -m window --focus "$target"
 
 # change layout of desktop
-ctrl + alt - a : yabai -m space --layout bsp
-ctrl + alt - d : yabai -m space --layout float
-ctrl + alt - s : yabai -m space --layout stack
+alt - t : yabai -m space --layout bsp
+alt - f : yabai -m space --layout float
+alt - s : yabai -m space --layout stack
+
+# Send the focused window to a Desktop without following it
+ctrl + alt - 1 : yabai -m window --space 1
+ctrl + alt - 2 : yabai -m window --space 2
+ctrl + alt - 3 : yabai -m window --space 3
+ctrl + alt - 4 : yabai -m window --space 4
+ctrl + alt - 5 : yabai -m window --space 5
 
 # Windows
 

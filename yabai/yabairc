@@ -2,7 +2,7 @@ yabai -m config                                 \
     external_bar                 off:40:0       \
     menubar_opacity              1.0            \
     mouse_follows_focus          on             \
-    focus_follows_mouse          autoraise      \
+    focus_follows_mouse          autofocus      \
     display_arrangement_order    default        \
     window_origin_display        default        \
     window_placement             second_child   \
@@ -26,31 +26,32 @@ yabai -m config                                 \
     right_padding                0              \
     window_gap                   06             \
     layout                       stack          \
-    mouse_modifier               fn             \
+    mouse_modifier               alt            \
     mouse_action1                move           \
     mouse_action2                resize         \
     mouse_drop_action            swap
 
 # mission-control desktop labels
-yabai -m space 1 --label code
-yabai -m space 2 --label web
-yabai -m space 3 --label notes
-yabai -m space 4 --label media
-yabai -m space 5 --label social
-# yabai -m space 6 --label games
+yabai -m space 1 --label obsidian
+yabai -m space 2 --label code
+yabai -m space 3 --label web
+yabai -m space 4 --label communication
+yabai -m space 5 --label spare
 
 # yabai -m config menubar_opacity 0.0
 
 ## App rules
 yabai -m rule --add app="Finder$" manage=off
-yabai -m rule --add app="^(iTerm2|VSCodium)$" space=code 
-yabai -m rule --add app="^(Safari|Firefox Developer Edition|Firefox|Brave Browser)$" space=web
-yabai -m rule --add app="^(Maps|Music|News)$" space=media 
-yabai -m rule --add app="^(Notes|Reminders|ChatGPT)$" space=notes
-yabai -m rule --add app="^(Discord|Messages|Signal|Slack|X)$" space=social
+yabai -m rule --add label="obsidian-space" app="^Obsidian$" space=obsidian
+yabai -m rule --add label="dev-tools" app="^(Rex|Terminal|Ghostty|iTerm2|OpenCode|Codex|Grok Build|Cursor|Code|Visual Studio Code|VSCodium|Android Studio|Simulator|Xcode|Postman|Docker Desktop)$" space=code
+yabai -m rule --add label="web-browsers" app="^(Safari|Brave Browser|Google Chrome|Firefox Developer Edition|Firefox|Zen|Zen Browser|Microsoft Edge|Arc)$" space=web
+yabai -m rule --add label="communication-apps" app="^(Slack|Microsoft Teams|Microsoft Outlook|Mail|Discord|Messages|Signal|X)$" space=communication
 yabai -m rule --add app="^(Simulator|Xcode)" manage=on
 yabai -m rule --add app="^(Activity Monitor|App Store|Archive Utility|Bitwarden|Calculator|Calendar|Coinbase|Dictionary|LuLu|Mail|Photo Booth|Preview|Python|Screen Sharing|Software Update|Steam|VLC)$" manage=off
 yabai -m rule --add subrole="^(AXDialog|AXSystemDialog|AXFloatingWindow|AXSystemFloatingWindow)$" manage=off
+# Firefox Developer Edition also reports its browser window as AXDialog.
+yabai -m rule --add label="firefox-dev-browser" app="^Firefox Developer Edition$" subrole="^AXDialog$" manage=on
 yabai -m rule --add app="^Obsidian$" title="^(Settings|Preferences)$" manage=off
+yabai -m rule --add label="rex-settings" app="^Rex$" title="^Settings( - .+)?$" manage=off
 yabai -m rule --add label="Safari" app="^Safari$" title="^(General|(Tab|Password|Website|Extension)s|AutoFill|Se(arch|curity)|Privacy|Advanced)$" manage=off
 yabai -m rule --add app="wine64-preloader" manage=off
